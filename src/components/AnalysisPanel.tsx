@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useStore } from '../lib/store';
-import { runAnalysis } from '../lib/llm/perplexity';
-import type { AIMode } from '../types';
+import { errorMessage, extractJSON, runAnalysis } from '../lib/llm/perplexity';
+import type { AIMode, DocumentSection } from '../types';
 import {
     FileText,
     AlertTriangle,
@@ -44,7 +44,8 @@ export default function AnalysisPanel() {
         setAnalysisConfig,
         nodes,
         settings,
-        updateDocument
+        updateDocument,
+        edges // Need edges for connectedness
     } = useStore();
 
     // Local state for analysis execution
@@ -57,7 +58,21 @@ export default function AnalysisPanel() {
         if (analysisConfig.scope === 'selection') {
             return nodes.filter(n => n.selected);
         }
-        return nodes; // 'all' or 'view' (view not impl yet, treat as all)
+        if (analysisConfig.scope === 'connected') {
+            const selected = nodes.filter(n => n.selected);
+            const selectedIds = new Set(selected.map(n => n.id));
+
+            // Find neighbors
+            const neighborIds = new Set<string>();
+            edges.forEach(edge => {
+                if (selectedIds.has(edge.source)) neighborIds.add(edge.target);
+                if (selectedIds.has(edge.target)) neighborIds.add(edge.source);
+            });
+
+            // Return union of selected + neighbors
+            return nodes.filter(n => selectedIds.has(n.id) || neighborIds.has(n.id));
+        }
+        return nodes; // 'all' or 'view'
     };
 
     const handleAnalyze = async () => {
@@ -85,8 +100,8 @@ export default function AnalysisPanel() {
 
             const response = await runAnalysis(content, analysisConfig.mode, settings);
             setResult(response);
-        } catch (error: any) {
-            setResult(`Error: ${error.message || 'Analysis failed'}`);
+        } catch (error) {
+            setResult(`Error: ${errorMessage(error, 'Analysis failed')}`);
         } finally {
             setIsAnalyzing(false);
         }
@@ -95,14 +110,7 @@ export default function AnalysisPanel() {
     const handleApplyConnect = async () => {
         if (!result) return;
         try {
-            // Robust JSON parsing logic
-            let jsonStr = result || '';
-            if (jsonStr.includes('```')) {
-                const match = jsonStr.match(/```(?:json)?([\s\S]*?)```/);
-                if (match) jsonStr = match[1];
-            }
-            const parsed = JSON.parse(jsonStr);
-            console.log("Parsed Update:", parsed);
+            const parsed = JSON.parse(extractJSON(result));
 
             if (parsed.sections) {
                 const newDoc: MasterDocument = {
@@ -124,14 +132,7 @@ export default function AnalysisPanel() {
     // Connect Mode Result View
     const renderConnectResult = () => {
         try {
-            // Robust JSON parsing logic
-            let jsonStr = result || '';
-            // If wrapped in code blocks, extract
-            if (jsonStr.includes('```')) {
-                const match = jsonStr.match(/```(?:json)?([\s\S]*?)```/);
-                if (match) jsonStr = match[1];
-            }
-            const parsed = JSON.parse(jsonStr);
+            const parsed = JSON.parse(extractJSON(result || ''));
 
             return (
                 <div className="space-y-4">
@@ -145,7 +146,7 @@ export default function AnalysisPanel() {
 
                     <div className="space-y-2">
                         <h4 className="text-xs font-medium text-zinc-500 uppercase">New Document Structure</h4>
-                        {parsed.sections?.map((s: any) => (
+                        {parsed.sections?.map((s: DocumentSection) => (
                             <div key={s.id} className="p-2 bg-zinc-800/50 rounded border border-zinc-700/50">
                                 <div className="text-sm font-medium text-zinc-300">{s.title}</div>
                                 <div className="text-xs text-zinc-500 truncate">{s.content.substring(0, 60)}...</div>
@@ -162,7 +163,7 @@ export default function AnalysisPanel() {
                     </button>
                 </div>
             );
-        } catch (e) {
+        } catch {
             return (
                 <div className="space-y-2">
                     <div className="p-2 bg-red-500/10 border border-red-500/20 rounded text-red-400 text-sm flex items-center gap-2">
@@ -205,20 +206,29 @@ export default function AnalysisPanel() {
                 </div>
 
                 {/* Scope Selection */}
-                <div className="flex bg-zinc-800/50 rounded-lg p-1">
+                <div className="flex gap-1 bg-zinc-800/50 rounded-lg p-1">
                     <button
                         onClick={() => setAnalysisConfig({ scope: 'selection' })}
                         className={cn(
-                            "flex-1 text-xs py-1.5 rounded-md transition-colors",
+                            "flex-1 text-[10px] py-1.5 rounded-md transition-colors whitespace-nowrap px-1",
                             analysisConfig.scope === 'selection' ? "bg-zinc-700 text-white shadow-sm" : "text-zinc-500 hover:text-zinc-300"
                         )}
                     >
-                        Selection ({nodes.filter(n => n.selected).length})
+                        Selected ({nodes.filter(n => n.selected).length})
+                    </button>
+                    <button
+                        onClick={() => setAnalysisConfig({ scope: 'connected' })}
+                        className={cn(
+                            "flex-1 text-[10px] py-1.5 rounded-md transition-colors whitespace-nowrap px-1",
+                            analysisConfig.scope === 'connected' ? "bg-zinc-700 text-white shadow-sm" : "text-zinc-500 hover:text-zinc-300"
+                        )}
+                    >
+                        Connected
                     </button>
                     <button
                         onClick={() => setAnalysisConfig({ scope: 'all' })}
                         className={cn(
-                            "flex-1 text-xs py-1.5 rounded-md transition-colors",
+                            "flex-1 text-[10px] py-1.5 rounded-md transition-colors whitespace-nowrap px-1",
                             analysisConfig.scope === 'all' ? "bg-zinc-700 text-white shadow-sm" : "text-zinc-500 hover:text-zinc-300"
                         )}
                     >

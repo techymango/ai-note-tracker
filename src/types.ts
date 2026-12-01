@@ -55,6 +55,6 @@ export type AIMode = 'summary' | 'contradictions' | 'gaps' | 'mental_model' | 'a
 
 export interface AnalysisConfig {
     mode: AIMode;
-    scope: 'all' | 'selection' | 'view';
+    scope: 'all' | 'selection' | 'view' | 'connected';
     includeTags: string[];
 }

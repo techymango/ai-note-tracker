@@ -23,6 +23,7 @@ interface AppState {
     loadInitialData: () => Promise<void>;
 
     // Node Actions
+    addNote: (content: string, tags: string[]) => Promise<void>;
     addNode: (position: { x: number, y: number }) => Promise<void>;
     updateNodeContent: (id: string, content: string) => Promise<void>;
     updateNodeTitle: (id: string, title: string, isManual?: boolean) => Promise<void>;
@@ -73,6 +74,25 @@ export const useStore = create<AppState>((set, get) => ({
             // For now, ephemeral or simplistic load.
             // If we want persistance, we should add db.getChats()
         });
+    },
+
+    addNote: async (content, tags) => {
+        const newNode: AppNode = {
+            id: crypto.randomUUID(),
+            type: 'noteNode',
+            position: { x: Math.random() * 400, y: Math.random() * 400 },
+            data: {
+                content,
+                tags,
+                status: 'draft',
+                chatHistory: [],
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+            },
+        };
+
+        await db.saveNode(newNode);
+        set({ nodes: [...get().nodes, newNode] });
     },
 
     addNode: async (position) => {
