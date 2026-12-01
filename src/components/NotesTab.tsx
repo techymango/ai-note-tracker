@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Plus, Link, Check, Loader2, X } from 'lucide-react';
 import { useStore } from '../lib/store';
-import type { Note } from '../types';
-import { callPerplexityJSON } from '../lib/llm/perplexity';
-import { CONNECT_SYSTEM_PROMPT, CONNECT_USER_TEMPLATE } from '../lib/prompts';
+import type { DocumentSection, Note } from '../types';
+import { callPerplexityJSON, errorMessage, type PerplexityMessage } from '../lib/llm/perplexity';
+import { CONNECT_SYSTEM_PROMPT, CONNECT_USER_TEMPLATE } from '../lib/llm/prompts';
 
 export default function NotesTab() {
     const notes = useStore((state) => state.nodes
@@ -57,14 +57,12 @@ function NoteCard({ note }: { note: Note }) {
 
         try {
             const currentDocJSON = JSON.stringify(document || { sections: [], lastUpdated: 0 }, null, 2);
-            const messages = [
+            const messages: PerplexityMessage[] = [
                 { role: 'system', content: CONNECT_SYSTEM_PROMPT },
                 { role: 'user', content: CONNECT_USER_TEMPLATE(currentDocJSON, note.content) }
             ];
 
-            // Call Perplexity with strict JSON requirement
-            // @ts-ignore - messages type match
-            const result = await callPerplexityJSON<{ sections: any[], summary_of_changes: string }>(messages, settings);
+            const result = await callPerplexityJSON<{ sections: DocumentSection[], summary_of_changes: string }>(messages, settings);
 
             if (result && result.sections) {
                 // Update Document
@@ -78,8 +76,8 @@ function NoteCard({ note }: { note: Note }) {
             } else {
                 alert('AI response unexpected format.');
             }
-        } catch (error: any) {
-            alert(`Connect failed: ${error.message}`);
+        } catch (error) {
+            alert(`Connect failed: ${errorMessage(error)}`);
         } finally {
             setIsConnecting(false);
         }

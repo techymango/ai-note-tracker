@@ -4,7 +4,7 @@ import { MessageSquare, X, Bot, Send } from 'lucide-react';
 import { useStore } from '../lib/store';
 import type { NoteNodeData } from '../types';
 import { cn } from '../lib/utils';
-import { callPerplexity, generateTitle } from '../lib/llm/perplexity';
+import { buildChatMessages, callPerplexity, errorMessage, generateTitle } from '../lib/llm/perplexity';
 import ReactMarkdown from 'react-markdown';
 
 const NoteNode = memo(({ id, data, selected }: NodeProps<NoteNodeData>) => {
@@ -158,19 +158,13 @@ ${contextContent || "No upstream context."}
 Answer the user's question based on this context.
 `;
 
-            const messages = [
-                { role: 'system', content: systemPrompt },
-                ...data.chatHistory.map(c => ({ role: c.role, content: c.content })),
-                { role: 'user', content: userMsg }
-            ];
-
-            // @ts-ignore
+            const messages = buildChatMessages(systemPrompt, data.chatHistory, userMsg);
             const reply = await callPerplexity(messages, settings);
 
             await addNodeChatMessage(nodeId, { id: crypto.randomUUID(), role: 'assistant', content: reply, timestamp: Date.now() });
 
-        } catch (err: any) {
-            await addNodeChatMessage(nodeId, { id: crypto.randomUUID(), role: 'system', content: `Error: ${err.message}`, timestamp: Date.now() });
+        } catch (err) {
+            await addNodeChatMessage(nodeId, { id: crypto.randomUUID(), role: 'system', content: `Error: ${errorMessage(err)}`, timestamp: Date.now() });
         } finally {
             setIsLoading(false);
         }
@@ -205,15 +199,18 @@ Answer the user's question based on this context.
                                             p: ({ children }) => <p className="mb-1 last:mb-0">{children}</p>,
                                             ul: ({ children }) => <ul className="list-disc ml-4 mb-1">{children}</ul>,
                                             ol: ({ children }) => <ol className="list-decimal ml-4 mb-1">{children}</ol>,
-                                            code: ({ node, inline, className, children, ...props }: any) => {
-                                                return !inline ? (
+                                            code: ({ className, children }) => {
+                                                // react-markdown v10 has no `inline` prop: fenced blocks carry a
+                                                // language class or span multiple lines.
+                                                const isBlock = /language-/.test(className ?? '') || String(children).includes('\n');
+                                                return isBlock ? (
                                                     <div className="bg-zinc-950 p-2 rounded my-1 overflow-x-auto">
-                                                        <code className={className} {...props}>
+                                                        <code className={className}>
                                                             {children}
                                                         </code>
                                                     </div>
                                                 ) : (
-                                                    <code className="bg-zinc-900 px-1 rounded" {...props}>
+                                                    <code className="bg-zinc-900 px-1 rounded">
                                                         {children}
                                                     </code>
                                                 )

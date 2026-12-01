@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, Bot, Trash2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { callPerplexity } from '../lib/llm/perplexity';
+import { buildChatMessages, callPerplexity, errorMessage } from '../lib/llm/perplexity';
 import { cn } from '../lib/utils';
 
 export default function ChatTab() {
@@ -53,49 +53,7 @@ ${docContent}
 ${connectedNotes || 'No connected notes.'}
 `;
 
-            // Sanitize history: Ensure strict User -> Assistant -> User alternation.
-            // If the last message in history was 'user', it means a previous request failed.
-            // We should discard it from the *LLM Context* so we don't send [User, User].
-            const validHistory = chats.reduce((acc, msg) => {
-                if (msg.role === 'system') return acc; // Skip system messages in history (handled by systemContext)
-
-                const lastMsg = acc[acc.length - 1];
-
-                // If current is user
-                if (msg.role === 'user') {
-                    // If we have no history, or last was assistant, this is valid.
-                    if (!lastMsg || lastMsg.role === 'assistant') {
-                        acc.push({ role: 'user', content: msg.content });
-                    } else {
-                        // Last was user, so we replace it (or drop previous). 
-                        // Let's drop the previous "dangling" user message from context.
-                        // Actually, simplest is: if we have User, User... just take the latest one?
-                        // Or just drop the previous one.
-                        acc.pop();
-                        acc.push({ role: 'user', content: msg.content });
-                    }
-                } else if (msg.role === 'assistant') {
-                    // Assistant should follow user
-                    if (lastMsg && lastMsg.role === 'user') {
-                        acc.push({ role: 'assistant', content: msg.content });
-                    }
-                    // If assistant comes without user (rare/impossible in this flow), ignore.
-                }
-                return acc;
-            }, [] as { role: 'user' | 'assistant'; content: string }[]);
-
-            // Double check: if the very last item in validHistory is USER, we have a problem because we are about to append another USER.
-            if (validHistory.length > 0 && validHistory[validHistory.length - 1].role === 'user') {
-                validHistory.pop();
-            }
-
-            const messages = [
-                { role: 'system', content: systemContext },
-                ...validHistory,
-                { role: 'user', content: userMsg }
-            ];
-
-            // @ts-ignore
+            const messages = buildChatMessages(systemContext, chats, userMsg);
             const reply = await callPerplexity(messages, settings);
 
             // Add Assistant Message
@@ -106,11 +64,11 @@ ${connectedNotes || 'No connected notes.'}
                 timestamp: Date.now(),
             });
 
-        } catch (error: any) {
+        } catch (error) {
             await addChatMessage({
                 id: crypto.randomUUID(),
                 role: 'system', // Display as error/system
-                content: `Error: ${error.message}`,
+                content: `Error: ${errorMessage(error)}`,
                 timestamp: Date.now(),
             });
         } finally {

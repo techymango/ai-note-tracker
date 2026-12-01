@@ -1,10 +1,10 @@
-import type { Settings } from '../../types';
+import type { ChatMessage, Settings } from '../../types';
 import { JSON_FIX_PROMPT, ANALYSIS_PROMPTS } from './prompts';
 import type { AIMode } from '../../types';
 
 const PERPLEXITY_API_URL = 'https://api.perplexity.ai/chat/completions';
 
-interface PerplexityMessage {
+export interface PerplexityMessage {
     role: 'system' | 'user' | 'assistant';
     content: string;
 }
@@ -15,6 +15,42 @@ interface PerplexityOptions {
     max_tokens?: number;
     response_format?: object;
     disable_search?: boolean;
+}
+
+/** Read a message from an unknown thrown value. */
+export function errorMessage(error: unknown, fallback = 'Request failed'): string {
+    return error instanceof Error ? error.message : fallback;
+}
+
+/**
+ * Build a request from stored chat history. The API requires strict
+ * user/assistant alternation after the system prompt, so stored error
+ * messages (role 'system') are dropped, a dangling user turn from a failed
+ * request is replaced by the newer one, and the history never ends on a user
+ * turn before the new user message is appended.
+ */
+export function buildChatMessages(
+    systemPrompt: string,
+    history: ChatMessage[],
+    userMsg: string
+): PerplexityMessage[] {
+    const turns: PerplexityMessage[] = [];
+    for (const msg of history) {
+        if (msg.role === 'system') continue;
+        const last = turns[turns.length - 1];
+        if (msg.role === 'user') {
+            if (last?.role === 'user') turns.pop();
+            turns.push({ role: 'user', content: msg.content });
+        } else if (last?.role === 'user') {
+            turns.push({ role: 'assistant', content: msg.content });
+        }
+    }
+    if (turns[turns.length - 1]?.role === 'user') turns.pop();
+    return [
+        { role: 'system', content: systemPrompt },
+        ...turns,
+        { role: 'user', content: userMsg },
+    ];
 }
 
 export async function callPerplexity(
@@ -34,18 +70,11 @@ export async function callPerplexity(
         temperature: options.temperature ?? 0.2,
         top_p: 0.9,
         stream: false,
-        // Only include response_format if explicitly provided and valid
+        ...(options.max_tokens ? { max_tokens: options.max_tokens } : {}),
         ...(options.response_format ? { response_format: options.response_format } : {}),
-        // Perplexity specific: disable_search for connect flow
-        ...(options.disable_search !== undefined ? { return_citations: false, search_domain_filter: ['-'] } : {}),
-        // Note: 'disable_search' param might slightly vary by provider version, 
-        // but PRD says "Set disable_search: true". 
-        // However, the official Perplexity API param is `return_citations` or `search_domain_filter` sometimes, 
-        // but let's stick to the user's PRD requirement of key "disable_search" if the API supports it,
-        // or simulate it. 
-        // The user said: "Set disable_search: true ... use this request structure ... disable_search: false".
-        // So I will send strictly "disable_search" as a key.
-        disable_search: options.disable_search ?? false,
+        // Grounded modes (analysis, connect, titles) turn web search off so the
+        // model answers only from the user's notes.
+        ...(options.disable_search !== undefined ? { disable_search: options.disable_search } : {}),
     };
 
     try {
@@ -65,41 +94,40 @@ export async function callPerplexity(
 
         const data = await response.json();
         return data.choices[0]?.message?.content || '';
-    } catch (error: any) {
+    } catch (error) {
         console.error('Perplexity Call Failed:', error);
         throw error;
     }
 }
 
+/** Models sometimes wrap JSON in ```json fences or add prose around it. */
+export function extractJSON(raw: string): string {
+    const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const text = (fenced ? fenced[1] : raw).trim();
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    return start !== -1 && end > start ? text.slice(start, end + 1) : text;
+}
+
 export async function callPerplexityJSON<T>(
     messages: PerplexityMessage[],
-    settings: Settings,
-    attempt = 1
+    settings: Settings
 ): Promise<T> {
-    // First attempt
+    // response_format: { type: 'json_object' } is rejected by the API (400),
+    // so JSON is enforced through the system prompt plus one repair retry.
+    // Network/API errors propagate immediately; only parse failures are retried.
+    const content = await callPerplexity(messages, settings, { disable_search: true });
     try {
-        // Remove unsupported response_format: { type: 'json_object' } causing 400 error.
-        // Rely on strict system prompt for JSON output.
-        const content = await callPerplexity(messages, settings, {
-            disable_search: true
-        });
-        return JSON.parse(content) as T;
-    } catch (error) {
-        if (attempt === 1) {
-            console.warn('JSON Parse failed, retrying with correction prompt...');
-
-            const fixedMessages = [
-                ...messages,
-                { role: 'user', content: JSON_FIX_PROMPT }
-            ] as PerplexityMessage[];
-
-            // Retry without response_format
-            const content = await callPerplexity(fixedMessages, settings, {
-                disable_search: true
-            });
-            return JSON.parse(content) as T;
-        }
-        throw error;
+        return JSON.parse(extractJSON(content)) as T;
+    } catch {
+        console.warn('JSON parse failed, retrying with repair prompt...');
+        const repairMessages: PerplexityMessage[] = [
+            ...messages,
+            { role: 'assistant', content },
+            { role: 'user', content: JSON_FIX_PROMPT },
+        ];
+        const repaired = await callPerplexity(repairMessages, settings, { disable_search: true });
+        return JSON.parse(extractJSON(repaired)) as T;
     }
 }
 

@@ -5,7 +5,7 @@ import SettingsTab from './components/SettingsTab';
 import NotesTab from './components/NotesTab';
 import DocumentTab from './components/DocumentTab';
 import ChatTab from './components/ChatTab';
-import { NotebookPen, Settings as SettingsIcon, FileText, MessageSquare, Network } from 'lucide-react';
+import { NotebookPen, Settings as SettingsIcon, FileText, MessageSquare, Network, type LucideIcon } from 'lucide-react';
 import { cn } from './lib/utils';
 
 type ActiveTab = 'notes' | 'canvas' | 'doc' | 'chat' | 'settings';
@@ -73,7 +73,7 @@ function App() {
   );
 }
 
-function NavButton({ active, onClick, icon: Icon, label }: { active: boolean, onClick: () => void, icon: any, label: string }) {
+function NavButton({ active, onClick, icon: Icon, label }: { active: boolean, onClick: () => void, icon: LucideIcon, label: string }) {
   return (
     <button
       onClick={onClick}
